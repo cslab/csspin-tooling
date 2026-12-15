@@ -19,15 +19,16 @@
 
 import json
 import re
+import uuid
 from dataclasses import dataclass
+from datetime import datetime, timezone
+from importlib import metadata
 
 import requests
 from click import STRING
-from csspin import argument, config, die, info, mkdir, task, writetext
+from csspin import argument, config, die, info, mkdir, task, warn, writetext
 from csspin.tree import ConfigTree
 from path import Path
-
-FILENAME_FALLBACK = "vex.json"
 
 # -- Spin task -----------------------------------------------------------------
 defaults = config(
@@ -64,12 +65,11 @@ def fetch_vex(
         cfg.fetch_vex.deptrack_api_key,
         cfg.fetch_vex.cyclonedx_version,
     )
-    target_project.uuid = deptrack.get_uuid(target_project)
-    info(
-        f"Retrieved project UUID {target_project.uuid} "
-        f"({target_project.name} {target_project.version}) from {deptrack.url}"
+    _write_vex(
+        deptrack.get_vex(target_project),
+        cfg.fetch_vex.target_directory,
+        cfg.fetch_vex.project_name,
     )
-    _write_vex(deptrack.get_vex(target_project), cfg.fetch_vex.target_directory)
 
 
 # -- DepTrack API --------------------------------------------------------------
@@ -90,8 +90,11 @@ class DepTrackAPI:
     api_key: str
     cyclonedx_version: str
 
-    def get_uuid(self, project: Project) -> str:
-        """Retrieves a project's UUID from DepTrack"""
+    def get_uuid(self, project: Project) -> str | None:
+        """Retrieves a project's UUID from DepTrack.
+
+        Returns None if DepTrack does not know the project (HTTP 404). Every
+        other failure stops spin."""
         response = requests.get(
             f"{self.url}/api/v1/project/lookup",
             params={"name": project.name, "version": project.version},
@@ -99,13 +102,33 @@ class DepTrackAPI:
             timeout=10,
         )
 
+        if response.status_code == 404:
+            # Missing project will get an empty vex
+            return None
+
         if not response.ok:
             die(f"Unable to get project UUID: ({response.status_code}) {response.text}")
 
         return response.json()["uuid"]  # type: ignore
 
     def get_vex(self, project: Project) -> dict:
-        """Retrieves the project's VEX data as a dict"""
+        """Retrieves the project's VEX data as a dict.
+
+        A project that DepTrack does not know yet has no vulnerabilities, so
+        an empty VEX document is returned for it."""
+        project.uuid = self.get_uuid(project)
+        if project.uuid is None:
+            # A mistyped project name looks the same, so keep the message visible.
+            warn(
+                f"Project {project.name} {project.version} not found at {self.url}. "
+                "Writing an empty VEX file. Check fetch_vex.project_name if this "
+                "project is not new."
+            )
+            return _empty_vex(project, self.cyclonedx_version)
+        info(
+            f"Retrieved project UUID {project.uuid} "
+            f"({project.name} {project.version}) from {self.url}"
+        )
         response = requests.get(
             f"{self.url}/api/v1/vex/cyclonedx/project/{project.uuid}",
             params={"version": self.cyclonedx_version},
@@ -122,34 +145,44 @@ class DepTrackAPI:
 
 
 # -- Internals -----------------------------------------------------------------
-def _write_vex(vex_data: dict, target_dir: Path) -> None:
+def _empty_vex(project: Project, cyclonedx_version: str) -> dict:
+    """Builds a minimal valid CycloneDX document without vulnerabilities."""
+    return {
+        "bomFormat": "CycloneDX",
+        "specVersion": cyclonedx_version,
+        "serialNumber": f"urn:uuid:{uuid.uuid4()}",
+        "version": 1,
+        "metadata": {
+            "timestamp": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "tools": {
+                "components": [
+                    {
+                        "type": "application",
+                        "supplier": {"name": "CONTACT Software"},
+                        "name": "csspin-tooling",
+                        "version": metadata.version("csspin-tooling"),
+                    }
+                ]
+            },
+            "component": {
+                "type": "application",
+                "name": project.name,
+                "version": project.version,
+            },
+        },
+    }
+
+
+def _write_vex(vex_data: dict, target_dir: Path, project_name: str) -> None:
     """Serializes the VEX data to JSON and writes it to the given target directory.
 
-    The file name is determined by :func:`_get_filename`. If the function cannot
-    determine a filename based on the component metadata from the VEX data, a
-    fallback will be used and an error will be logged."""
-    filename = _get_filename(vex_data)
-    info(f"Writing VEX data to {target_dir / filename}")
+    The file name is the lowercase project name with special characters replaced
+    by an underscore. setuptools-ce looks for this name when it adds the VEX
+    file to the wheel."""
+    path = target_dir / (
+        re.sub(r"[^+\-a-z0-9]+", "_", project_name.lower()) + ".vex.json"
+    )
+    info(f"Writing VEX data to {path}")
 
     mkdir(str(target_dir))
-    writetext(filename, json.dumps(vex_data))
-
-    if filename == FILENAME_FALLBACK:
-        die(
-            "Could not retrieve component metdata at /metadata/component."
-            f"Please check your VEX file at {target_dir / filename} as it might be invalid."
-        )
-
-
-def _get_filename(vex_data: dict) -> str:
-    """Generates the file name from the VEX data"""
-    try:
-        tracking_id: str = (
-            f"{vex_data['metadata']['component']['name']}-"
-            f"{vex_data['metadata']['component']['version']}"
-        )
-    except KeyError:
-        return FILENAME_FALLBACK
-    tracking_id = tracking_id.lower()
-    tracking_id = re.sub(r"[^+\-a-z0-9]+", "_", tracking_id)
-    return f"{tracking_id}.vex.json"
+    writetext(path, json.dumps(vex_data))

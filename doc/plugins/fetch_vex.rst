@@ -77,6 +77,9 @@ When everything is configured, call the plugin to download the VEX file:
 
      spin fetch-vex <PROJECT_VERSION>
 
+If Dependency-Track does not know the project yet (HTTP status 404), the plugin
+writes an empty VEX file.
+
 ``csspin_tooling.fetch_vex`` schema reference
 #############################################
 

@@ -69,8 +69,8 @@ Downloads the VEX file for a project from a Dependency-Track instance.
 
 - `fetch_vex` — looks up the project UUID via the DepTrack API, fetches its
   CycloneDX VEX data, and writes it to `target_directory`. The filename is
-  derived from `/metadata/component` name+version (slugified), falling back to
-  `vex.json` (which then raises, since that signals invalid VEX data).
+  `<project_name>.vex.json` with special characters replaced by `_`, the
+  name that setuptools-ce expects.
 
 Runtime dep: `requests`. No `provision` step.
 
