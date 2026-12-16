@@ -41,6 +41,33 @@
 Release Notes
 =============
 
+v1.2.0
+======
+
+December 16, 2026
+
+Enhancements
+------------
+
+- ``fetch_vex``: Write an empty VEX file and log a warning when the
+  Dependency-Track project does not exist yet
+  (`!25 <https://code.contact.de/pod/components/csspin-tooling/-/merge_requests/25>`_)
+
+Bug Fixes
+---------
+
+- ``fetch_vex``: Name the VEX file ``<project_name>.vex.json``, the name
+  ``setuptools-ce`` expects. The old name was ``<name>-<version>.vex.json``.
+  (`!25 <https://code.contact.de/pod/components/csspin-tooling/-/merge_requests/25>`_)
+
+Chores
+------
+
+- Run Linux CI on Python 3.11 instead of 3.10
+  (`#9 <https://code.contact.de/pod/components/csspin-tooling/-/work_items/9>`_)
+- Document the compatibility and deprecation rules for plugin packages
+  (`!23 <https://code.contact.de/pod/components/csspin-tooling/-/merge_requests/23>`_)
+
 v1.1.1
 ======
 
